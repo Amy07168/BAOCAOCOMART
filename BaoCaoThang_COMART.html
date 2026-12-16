@@ -50,7 +50,7 @@ pre.ana{white-space:pre-wrap;background:#fafbf9;border:1px solid var(--line);bor
 </head>
 <body>
 <header><div class="in">
-  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
+  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 16/12/2026 14:51</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
   <span class="badge" id="storeBadge">Đang tải dữ liệu…</span>
 </div></header>
 <main>
@@ -871,7 +871,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     o['应收票据'] = -S(a => between(a.code, '1150', '1169'));
     o['应收帐款'] = -S(a => between(a.code, '1170', '1179'));
     o['应收帐款-关系人'] = -S(a => between(a.code, '1180', '1189'));
-    o['其他应收款'] = -S(a => between(a.code, '1190', '1229'));
+    // theo thiết lập aglr940 của TIPTOP: TK 1206 其他应收款-其他 nằm ở dòng 利息收入
+    o['利息收入'] = -S(a => r4(a.code) === '1206');
+    o['其他应收款'] = -S(a => between(a.code, '1190', '1229') && r4(a.code) !== '1206');
     o['存货'] = -S(a => between(a.code, '1310', '1399'));
     o['预付款项'] = gross ? -S(a => bsLine(a.code) === '預付款項' && !between(a.code, '1925', '1929')) - SM(isAmort, 'md') : -S(a => bsLine(a.code) === '預付款項' && !['1415', '1429'].includes(r4(a.code)) && !between(a.code, '1925', '1929'));
     o['应付票据'] = -S(a => between(a.code, '2140', '2169'));
@@ -882,7 +884,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     o['其他流动负债'] = -S(a => bsLine(a.code) === '其他流動負債');
     o['预收款项'] = -S(a => between(a.code, '2310', '2319'));
     o['支付之利息'] = 0; o['支付之所得税'] = 0;
-    const ops = ['本期净利(损)', '折旧费用', '各项摊提', '呆账损失', '备抵存货跌价', '其他流动资产', '应收票据', '应收帐款', '应收帐款-关系人', '其他应收款', '存货', '预付款项', '应付票据', '应付帐款', '应付帐款-关系人', '应付费用', '其他应付款', '其他流动负债', '预收款项'];
+    const ops = ['本期净利(损)', '折旧费用', '各项摊提', '呆账损失', '备抵存货跌价', '利息收入', '其他流动资产', '应收票据', '应收帐款', '应收帐款-关系人', '其他应收款', '存货', '预付款项', '应付票据', '应付帐款', '应付帐款-关系人', '应付费用', '其他应付款', '其他流动负债', '预收款项'];
     o['營運產生之現金流入(流出)'] = ops.reduce((s, k) => s + o[k], 0); o['营业活动生成之净现金'] = o['營運產生之現金流入(流出)'];
     const costPPE = a => between(a.code, '1600', '1779') && !isAccum(a.name);
     const ppeD = A.filter(a => costPPE(a)).map(d);
@@ -1594,13 +1596,24 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const shift = f => f.replace(/(^|[^A-Za-z0-9_!'.\]])(\$?[A-Z]{1,3}\$?)(\d+)(?![\d(!])/g, (m, p, col, row) => p + col + (+row >= oldTot ? +row + d : newTot));
     sh.pasteRows(tail, d, shift);
     const acc = (gl && gl.acc) || {}; const N0 = x => N(x);
+    // 销退/折让 trên sổ cái (TK 4170/4190), gồm cả phiếu 折让 nhập tay (料号 MISC) mà báo cáo bán hàng TIPTOP không liệt kê
+    // mỗi khung vàng (theo cột nhãn) tự cân với sổ cái: 总账调整 + 销折/銷退(非…倉) + 尾差
+    const ZL = /^(销折金额|銷退收入\(非成本倉\)|銷退\(非毛利倉\))$/, TL = /^(小尾差|減:尾差)$/;
+    const colLabs = {}; for (const row of tail.rows) for (const cell of row.cells) if (typeof cell.v === 'string' && !cell.f) (colLabs[cell.c] = colLabs[cell.c] || []).push({ lab: N0(cell.v), n: row.n + d });
+    const boxOf = col => { const L = colLabs[col] || []; if (!L.some(x => x.lab === '总账调整')) return null; const vcol = colName(colNum(col) + 1); const tot = L.find(x => /合計|合计/.test(x.lab)); const tf = tot ? (sh.formula(vcol + tot.n) || '') : '';
+      const isNet = vcol !== 'R' || /-V\d/.test(tf); const hasZ = L.some(x => ZL.test(x.lab)), hasT = L.some(x => TL.test(x.lab));
+      const zhe = gl ? (gl.zhe || 0) : 0; const useNet = isNet && ex.netAdj != null; const base = useNet ? ex.netAdj : (ex.adj || 0); const zz = hasZ ? (useNet ? zhe - (ex.ramt || 0) : zhe) : 0;
+      const res = base + zz; const small = hasT && Math.abs(res) < 1000; return { z: -zz, adj: small ? 0 : res, tail: small ? res : 0 }; };
     for (const row of tail.rows) {
       const n = row.n + d;
       for (const cell of row.cells) {
         if (typeof cell.v !== 'string' || cell.f) continue; const lab = N0(cell.v); const vc = colName(colNum(cell.c) + 1) + n; const vf = sh.formula(vc);
         const setV = x => sh.set(vc, x, sh.style(vc));
         if (/^期间[:：]$/.test(lab)) { if (c.period1) { sh.set('C' + n, c.period1, sh.style('C' + n)); sh.set('G' + n, c.period2, sh.style('G' + n)); } continue; }
-        if (lab === '总账调整') { if (!vf) setV(ex.adj || 0); continue; }
+        const bx = boxOf(cell.c);
+        if (bx && lab === '总账调整') { if (!vf) setV(bx.adj); continue; }
+        if (bx && ZL.test(lab)) { if (!vf) setV(bx.z); continue; }
+        if (bx && TL.test(lab)) { if (!vf) setV(bx.tail); continue; }
         if (/^(销折金额|銷退收入\(非成本倉\)|銷退成本\(非成本倉\)|銷退\(非毛利倉\)|其他调整|小尾差|減:尾差)$/.test(lab)) { if (!vf) setV(0); continue; }
         if (lab === '國內' || lab === '国内') { setV(ex.dom || 0); continue; }
         if (lab === '國外' || lab === '国外') { setV(ex.frn || 0); continue; }
@@ -1645,8 +1658,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     r = totalAt; const T = col => ({ f: subRows.map(x => col + x).join('+') || '0' });
     sh.writeRow(r, tT, { B: ' ', G: ' ', K: '总计:', O: T('O'), P: 1, R: T('R'), S: 1, T: T('T'), U: 0, V: T('V'), W: 0, X: T('X'), Y: 1, AA: T('AA'), AC: 1, AD: T('AD'), AE: 1, AG: T('AG'), AK: 1, AM: { f: `IFERROR(AG${r}/AA${r},0)` } });
     for (const pc of ['P', 'S', 'Y', 'AC', 'AE', 'AK']) setPct(sh, pc + r, 100);
-    const amt = rows.reduce((s2, x) => s2 + x.amt, 0);
-    if (tail) moveTail(sh, tail, totR, r, gl, { adj: gl ? (gl.rev || 0) - amt : 0 }, c);
+    const amt = rows.reduce((s2, x) => s2 + x.amt, 0), ramt = rows.reduce((s2, x) => s2 + (x.ramt || 0), 0);
+    if (tail) moveTail(sh, tail, totR, r, gl, { adj: gl ? (gl.rev || 0) - amt : 0, netAdj: gl ? (gl.rev || 0) - (amt - ramt) : 0, ramt }, c);
     else sh.writeRow(r + 3, tF, { B: '期    间:', C: c.period1, F: '－', G: c.period2 });
   }
 
@@ -1677,7 +1690,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (sales) { retitle(sh, c); writeDetail(sh, sales.lines, 'country', c, glOf(store, ym)); } else warn('国别: chưa tải 銷貨毛利分析表');
     return b;
   }
-  function glOf(store, ym) { const m = store.s.months[ym]; if (!m || !m.IS) return null; return { rev: m.IS['銷貨收入'], acc: m.ACC || {} }; }
+  function glOf(store, ym) { const m = store.s.months[ym]; if (!m || !m.IS) return null; const tb0 = store.s.tb[ym] || []; const tb = Array.isArray(tb0) ? tb0 : (tb0.rows || []); const zhe = tb.filter(a => /^41[7-9]/.test(a.code)).reduce((t, a) => t + (a.md || 0) - (a.mc || 0), 0); return { rev: m.IS['銷貨收入'], acc: m.ACC || {}, zhe }; }
 
   async function buildFC(store, c, tpls, env, warn) {
     const b = await open(tpls, 'FC', env); const ym = c.ym;
