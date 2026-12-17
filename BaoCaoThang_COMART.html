@@ -50,7 +50,7 @@ pre.ana{white-space:pre-wrap;background:#fafbf9;border:1px solid var(--line);bor
 </head>
 <body>
 <header><div class="in">
-  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 17/12/2026 11:37</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
+  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 17/12/2026 15:10</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
   <span class="badge" id="storeBadge">Đang tải dữ liệu…</span>
 </div></header>
 <main>
@@ -1368,7 +1368,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 (function (root) {
   const XL = root.XL || (typeof require !== 'undefined' ? require('./xl.js') : null);
   const E = root.Engine || (typeof require !== 'undefined' ? require('./engine.js') : null);
-  const { N, pad, ymOf, prevYm, lyYm } = E;
+  const { N, pad, ymOf, prevYm, lyYm } = E; const num = v => (typeof v === "number" ? v : parseFloat(String(v == null ? "" : v).replace(/,/g, "")) || 0);
   const { colNum, colName } = XL;
   const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
@@ -1931,6 +1931,38 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return b;
   }
 
+  /* ---------- Chi phí lớn trong tháng (từ aglr741 6*): các bút toán Nợ ≥ BIG_MIN, bỏ lương / điện nước / khấu hao / bảo hiểm và bút toán phân bổ ---------- */
+  const BIG_MIN = 50000000;
+  const BIG_SKIP_ACCT = /薪资|薪資|租金|水电|水電|折旧|折舊|保险|保險|退休|伙食|加班/;
+  const BIG_SKIP_MEMO = /分摊|分攤|phân bổ|phân tỷ lệ|tiền lương/i;
+  function shortMemo(m) {
+    const t = String(m || '').trim(); if (!/[\u4e00-\u9fff]/.test(t)) return t;
+    // giữ phần tiếng Trung (bỏ phần tiếng Việt đi kèm)
+    const toks = t.split(/\s+/); const keep = toks.filter(x => /[\u4e00-\u9fff]/.test(x) || (/^[0-9A-Z\-\/.()（）:：,，]+$/.test(x) && x.length <= 12));
+    let r = keep.join(' ').replace(/\s*[A-Za-zÀ-ỹ][a-zà-ỹ]+.*$/, '').trim();
+    r = r.replace(/[，,][^，,]{0,2}$/, ''); // bỏ đuôi bị TIPTOP cắt dở (vd “，支”)
+    return r.length > 40 ? r.slice(0, 40) + '…' : r || t;
+  }
+  function bigExpenses(store, ym) {
+    const g = E.dense(((store.s.months[ym] || {}).LEDGER || {})['營業']); if (!g || !g.length) return [];
+    let cDr = 13, cCr = 17; for (const r of g.slice(0, 15)) { const i = (r || []).findIndex(v => /^借方$/.test(N(v))); if (i >= 0) { cDr = i; cCr = (r || []).findIndex(v => /^贷方$|^貸方$/.test(N(v))); break; } }
+    let acct = '', dept = '', cur = null; const L = [];
+    for (const r of g) {
+      if (!r) continue; const a = N(r[0]);
+      if (/^部[门門][:：]$/.test(a)) { dept = String(r[1] || '').trim(); cur = null; continue; }
+      if (/^科目[:：]$/.test(a)) { acct = String(r[1] || '').trim(); cur = null; continue; }
+      const vou = r.find(v => /^[A-Z]{2}\d{3}-\d{6,}$/.test(String(v || '').trim()));
+      if (vou && typeof r[cDr] !== 'string') { cur = { acct, dept, vou, dr: num(r[cDr]), memo: '' }; L.push(cur); continue; }
+      if (cur && typeof r[0] === 'string' && !cur.memo && r.slice(1).every(v => v == null || v === '')) cur.memo = r[0].trim();
+    }
+    const by = new Map();
+    for (const x of L) {
+      if (x.dr <= 0 || BIG_SKIP_ACCT.test(x.acct) || BIG_SKIP_MEMO.test(x.memo)) continue;
+      const nm = x.acct.replace(/^\S+\s*/, '').trim(); const share = /^V00000/.test(x.dept); const k = share + '|' + nm + '|' + x.memo;
+      const sm = shortMemo(x.memo); const o = by.get(k) || { label: nm.replace(/^[管销銷研製制]-/, '') + (sm ? '（' + sm + '）' : ''), amt: 0, share }; o.amt += x.dr; by.set(k, o);
+    }
+    return [...by.values()].filter(o => o.amt >= BIG_MIN).sort((a, b) => b.amt - a.amt);
+  }
   /* ---------- Phân tích (docx) ---------- */
   function analysis(store, c) {
     const ym = c.ym; const I = table(store, ym, 'IS') || {}, IY = table(store, ym, 'IS', null, 'ytd') || {}, L = table(store, ym, 'IS', null, 'ly') || {}, LY = table(store, ym, 'IS', null, 'lyytd') || {};
@@ -1941,7 +1973,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     out.push(`營收：${c.M}月營收淨額約VND${W(rev)}萬，相較去年同期增加約VND${lr != null ? W(rev - lr) : '—'}萬(${lr ? sg(rev - lr) + P(rev - lr, lr) : '—'}%)；${c.M}月累計營收淨額約VND ${W(revY)}萬，相較去年同期增加約VND${lry != null ? W(revY - lry) : '—'}萬(${lry ? sg(revY - lry) + P(revY - lry, lry) : '—'}%)。`);
     out.push(`成本：本期銷貨成本率為${P(I['銷貨成本'], rev)}%，年度銷貨成本率為${P(IY['銷貨成本'], revY)}%。`);
     out.push(`毛利：${c.M}月銷貨毛利率為${P(I['營業毛利'], rev)}%，年度毛利率為${P(IY['營業毛利'], revY)}%。`);
-    out.push(`費用：本期營業費用率${P(I['營業費用合計'], rev)}%，年度營業費用率為${P(IY['營業費用合計'], revY)}%。【請補充本月特殊費用說明】`);
+    const big = bigExpenses(store, ym);
+    out.push(`費用：本期營業費用率${P(I['營業費用合計'], rev)}%，年度營業費用率為${P(IY['營業費用合計'], revY)}%。` + (big.length ? [[big.filter(x => x.share), '本月共用分摊費用認列'], [big.filter(x => !x.share), '本月較大額費用支出']].filter(([a]) => a.length).map(([a, t]) => `${t}：${a.map(x => `${x.label} VND ${F(x.amt)}`).join('，')}`).join('；') + '；其餘費用支出無特殊狀況說明。' : (store.s.months[ym] && store.s.months[ym].LEDGER && store.s.months[ym].LEDGER['營業'] ? '本月費用支出無特殊狀況說明。' : '【請補充本月特殊費用說明】')));
     const opi = I['營業淨利'] || 0, opiY = IY['營業淨利'] || 0;
     out.push(`營業淨利：${c.M}月營業淨利VND${opi < 0 ? '(' + F(opi) + ')' : F(opi)}，營業淨利率${opi < 0 ? '(' + P(opi, rev) + '%)' : P(opi, rev) + '%'}；累計營業淨利VND${F(opiY)}，年度營業淨利率為${P(opiY, revY)}%。`);
     const hs = rows => (rows || []).filter(r => /HUSHAN/i.test(r.cust)).reduce((a, r) => ({ amt: a.amt + r.amt, gp: a.gp + r.gp }), { amt: 0, gp: 0 });
