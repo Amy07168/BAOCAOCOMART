@@ -50,7 +50,7 @@ pre.ana{white-space:pre-wrap;background:#fafbf9;border:1px solid var(--line);bor
 </head>
 <body>
 <header><div class="in">
-  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 17/12/2026 09:38</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
+  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 17/12/2026 11:37</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
   <span class="badge" id="storeBadge">Đang tải dữ liệu…</span>
 </div></header>
 <main>
@@ -1756,7 +1756,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const b = await open(tpls, key, env);
     for (const name of b.names()) {
       const sh = await b.sheet(name); retitle(sh, c);
-      if (name === '累積綜合損益表IFRS') { fillSingle(sh, table(store, c.ym, 'IS', null, monthOnly(sh) ? null : 'ytd'), { base: '營業收入合計', from: 11 }); continue; }
+      if (name === '累積綜合損益表IFRS') { /* sheet lũy kế: luôn lấy số 01 → tháng này */ sh.replaceText([[/年度期别[:：]\s*\d{4}\/-\d+/, `年度期别:${c.Y}/01-${c.MM}`]], 1, 9); fillSingle(sh, table(store, c.ym, 'IS', null, 'ytd'), { base: '營業收入合計', from: 11 }); continue; }
       const st = { '推銷費用明細表': '銷', '管理費用明細表': '管', '研发費用明細表': '研', '制造費用明細表': '製40' }[name];
       if (st) { fillMonthly(sh, (l, k) => store.val(k, 'EXP', st, l), c); continue; }
       if (E.DEPT_SHEETS[name]) { if (!(store.s.months[c.ym].DEPT || {})[name]) warn(name + ': chưa có số bộ phận tháng ' + c.MM); fillMonthly(sh, (l, k) => store.val(k, 'DEPT', name, l), c, { to: 90 }); }
