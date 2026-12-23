@@ -50,7 +50,7 @@ pre.ana{white-space:pre-wrap;background:#fafbf9;border:1px solid var(--line);bor
 </head>
 <body>
 <header><div class="in">
-  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 17/12/2026 15:10</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
+  <div><h1>Bộ báo cáo tài chính tháng · 每月財報產出</h1><div style="font-size:12px;opacity:.8">Phiên bản: 22/12/2026 16:33</div><p>越南怡業 COMART Vietnam — tải vài báo cáo TIPTOP, app tự sinh bộ A 財報 · B 成本 · C 越南財報</p></div>
   <span class="badge" id="storeBadge">Đang tải dữ liệu…</span>
 </div></header>
 <main>
@@ -1806,10 +1806,34 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     for (const [lab, rows] of labs) for (let k = 1; k <= c.M; k++) { const v = okLab('BS3', lab) ? store.val(ymOf(c.Y, k), 'BS3', null, lab) : null; if (v === 0 && sh.get(colM(k) + rows[0]) == null) continue; if (v != null) sh.set(colM(k) + rows[0], v, sh.style(colM(k) + rows[0])); }
     sh.replaceFormula(f => f.replace(/'26BS-V2003'!K(\d+)/g, `'26BS-V2003'!${colM(c.M)}$1`));
     sh = await b.sheet('26IS'); fillMonthly(sh, gv(store, 'IS'), c, { to: 90, pctBase: '營業收入合計' });
-    const rate = b.names().filter(n => /^\d{4}rate$/.test(n)).pop(); sh = await b.sheet(rate);
-    sh.replaceFormula(f => f.replace(/'26BS-V2003'!K(\d+)/g, `'26BS-V2003'!${colM(c.M)}$1`).replace(/^300\//, `${30 * c.M}/`).replace(/\*10\/12\)/, `*${c.M}/12)`));
-    sh.set('A3', `${c.Y}/${c.MM}`, sh.style('A3'));
-    const nn = `${c.yy}${c.MM}rate`; if (nn !== rate && !b.has(nn)) b.rename(rate, nn);
+    /* Mỗi tháng 1 sheet {yymm}rate. Mẫu có sẵn đến 2610rate: giữ nguyên các tháng đã có,
+       tạo thêm sheet cho các tháng sau (11, 12…). Chỉ tháng đang làm dùng cột 年合计 (AN) của 26IS;
+       các tháng trước lấy lũy kế = cộng các cột tháng 1→k của 26IS, để không bị đổi số. */
+    const bs = await b.sheet('26BS-V2003'); const isSh = sh; const mc = monthCols(isSh) || { months: {} };
+    const rates = b.names().filter(n => /^\d{4}rate$/.test(n)); const rate = rates[rates.length - 1];
+    const tplM = +rate.slice(2, 4), tplYY = rate.slice(0, 2);
+    const fixRate = (rs, k) => {
+      const ytd = r => { const cols = []; for (let i = 1; i <= k; i++) if (mc.months[i]) cols.push(`'26IS'!${mc.months[i]}${r}`); return '(' + (cols.join('+') || '0') + ')'; };
+      // cột 平均 (O) của 26BS = (12/năm trước + tháng đang làm)/2 → với tháng cũ phải tính lại theo tháng k
+      const avg = r => { const fo = bs.formula('O' + r), fn = bs.formula('N' + r); if (!fo || !fn) return `'26BS-V2003'!O${r}`; const nk = fn.replace(new RegExp(`'26BS-V2003'!${colM(c.M)}(\\d+)`, 'g'), `'26BS-V2003'!${colM(k)}$1`); return '(' + fo.replace(new RegExp('\\bN' + r + '\\b'), '(' + nk + ')') + ')'; };
+      rs.replaceFormula(f => f.replace(/'26BS-V2003'!O(\d+)/g, (m0, r) => (k === c.M ? m0 : avg(r))).replace(/'26BS-V2003'!K(\d+)/g, `'26BS-V2003'!${colM(k)}$1`).replace(/^300\//, `${30 * k}/`).replace(/\*10\/12\)/, `*${k}/12)`)
+        .replace(/'26IS'!AN(\d+)/g, (m0, r) => (k === c.M ? m0 : ytd(r))));
+      rs.set('A3', `${c.Y}/${pad(k)}`, rs.style('A3'));
+    };
+    if (tplYY === c.yy && c.M > tplM) {
+      // tháng mẫu (10): khoá lại theo lũy kế tháng 10 để không bị đổi thành số tháng mới
+      let prev = rate;
+      for (let k = tplM + 1; k <= c.M; k++) {
+        const nn = `${c.yy}${pad(k)}rate`; if (b.has(nn)) { prev = nn; continue; }
+        const after = b.names()[b.names().indexOf(prev) + 1] || null;
+        const rs = await b.cloneSheet(rate, nn, after); fixRate(rs, k); prev = nn;
+      }
+      fixRate(await b.sheet(rate), tplM);
+    } else if (tplYY === c.yy && c.M === tplM) {
+      fixRate(await b.sheet(rate), c.M);
+    } else {
+      sh = await b.sheet(rate); fixRate(sh, c.M); const nn = `${c.yy}${c.MM}rate`; if (nn !== rate && !b.has(nn)) b.rename(rate, nn);
+    }
     if (c.Y !== 2026) warn('財務比率: mẫu đang là năm 2026 — sang năm mới cần cập nhật mẫu');
     return b;
   }
